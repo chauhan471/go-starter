@@ -1,0 +1,75 @@
+package config_test
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go-starter/internal/config"
+)
+
+func TestLoad_Defaults(t *testing.T) {
+	cfg, err := config.Load(filepath.Join(t.TempDir(), "nonexistent.env"))
+	require.NoError(t, err)
+
+	assert.Equal(t, "go-starter", cfg.App.Name)
+	assert.Equal(t, "development", cfg.App.Env)
+	assert.Equal(t, "8080", cfg.App.Port)
+	assert.Equal(t, ":8080", cfg.App.Addr())
+	assert.Equal(t, "localhost", cfg.Database.Host)
+	assert.Equal(t, "5432", cfg.Database.Port)
+	assert.Equal(t, "postgres", cfg.Database.User)
+	assert.Equal(t, "go_starter", cfg.Database.Name)
+	assert.Equal(t, 10*time.Second, cfg.HTTP.ReadTimeout)
+}
+
+func TestLoad_FromEnvVars(t *testing.T) {
+	t.Setenv("APP_PORT", "9090")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DB_HOST", "db.internal")
+	t.Setenv("DB_PORT", "5433")
+	t.Setenv("DB_USER", "appuser")
+	t.Setenv("DB_PASSWORD", "s3cr3t")
+	t.Setenv("DB_NAME", "prod_db")
+	t.Setenv("DB_SSLMODE", "require")
+	t.Setenv("CORS_ALLOWED_ORIGINS", "https://app.example.com, https://admin.example.com")
+
+	cfg, err := config.Load(filepath.Join(t.TempDir(), "nonexistent.env"))
+	require.NoError(t, err)
+
+	assert.True(t, cfg.App.IsProduction())
+	assert.Equal(t, "9090", cfg.App.Port)
+	assert.Equal(t, "postgres://appuser:s3cr3t@db.internal:5433/prod_db?sslmode=require", cfg.Database.DSN())
+	assert.Equal(t, []string{"https://app.example.com", "https://admin.example.com"}, cfg.CORS.Origins())
+}
+
+func TestLoad_FromDotEnvFile(t *testing.T) {
+	t.Cleanup(func() {
+		_ = os.Unsetenv("APP_NAME")
+		_ = os.Unsetenv("APP_PORT")
+		_ = os.Unsetenv("DB_NAME")
+	})
+
+	envPath := filepath.Join(t.TempDir(), ".env")
+	err := os.WriteFile(envPath, []byte("APP_NAME=custom-api\nAPP_PORT=7070\nDB_NAME=custom_db\n"), 0o600)
+	require.NoError(t, err)
+
+	cfg, err := config.Load(envPath)
+	require.NoError(t, err)
+
+	assert.Equal(t, "custom-api", cfg.App.Name)
+	assert.Equal(t, "7070", cfg.App.Port)
+	assert.Equal(t, "custom_db", cfg.Database.Name)
+}
+
+func TestLoad_ValidationErrors(t *testing.T) {
+	t.Setenv("APP_PORT", "not-a-port")
+
+	_, err := config.Load(filepath.Join(t.TempDir(), "nonexistent.env"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "APP_PORT")
+}
