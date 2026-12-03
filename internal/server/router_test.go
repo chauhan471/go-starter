@@ -29,7 +29,7 @@ func testEngine() *gin.Engine {
 		App:  config.AppConfig{Name: "test", Env: "test", Port: "8080"},
 		CORS: config.CORSConfig{AllowedOrigins: "*"},
 	}
-	return server.NewRouter(cfg, discardLog, nil)
+	return server.NewRouter(cfg, discardLog, server.Dependencies{})
 }
 
 func TestRouter_RequestIDAndErrors(t *testing.T) {

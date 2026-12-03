@@ -25,6 +25,7 @@ func init() {
 }
 
 type mockStore struct {
+	db.Querier
 	healthErr error
 }
 
@@ -51,7 +52,7 @@ func newTestRouter(store database.Store) *gin.Engine {
 		App:  config.AppConfig{Name: "test", Env: "test", Port: "8080"},
 		CORS: config.CORSConfig{AllowedOrigins: "*"},
 	}
-	return server.NewRouter(cfg, discardLog, store)
+	return server.NewRouter(cfg, discardLog, server.Dependencies{Store: store})
 }
 
 func TestHealthEndpoint(t *testing.T) {

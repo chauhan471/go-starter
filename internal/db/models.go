@@ -3,3 +3,24 @@
 //   sqlc v1.31.1
 
 package db
+
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type Email struct {
+	JobID      uuid.UUID `json:"job_id"`
+	Email      string    `json:"email"`
+	Status     string    `json:"status"`
+	InsertedAt time.Time `json:"inserted_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type Job struct {
+	JobID      uuid.UUID `json:"job_id"`
+	Message    string    `json:"message"`
+	InsertedAt time.Time `json:"inserted_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}

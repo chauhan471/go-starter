@@ -6,10 +6,19 @@ package db
 
 import (
 	"context"
+
+	"github.com/google/uuid"
 )
 
 type Querier interface {
+	CreateJob(ctx context.Context, arg CreateJobParams) (Job, error)
+	GetJob(ctx context.Context, jobID uuid.UUID) (Job, error)
+	GetJobProgressSummary(ctx context.Context, jobID uuid.UUID) (GetJobProgressSummaryRow, error)
+	InsertJobEmails(ctx context.Context, arg []InsertJobEmailsParams) (int64, error)
+	ListEmailsByJob(ctx context.Context, jobID uuid.UUID) ([]Email, error)
 	Ping(ctx context.Context) (int32, error)
+	TouchJobUpdatedAt(ctx context.Context, jobID uuid.UUID) error
+	UpdateEmailStatus(ctx context.Context, arg UpdateEmailStatusParams) error
 }
 
 var _ Querier = (*Queries)(nil)

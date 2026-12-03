@@ -13,8 +13,13 @@ import (
 
 	"go-starter/internal/config"
 	"go-starter/internal/database"
+	"go-starter/internal/handler"
 	"go-starter/internal/logger"
+	"go-starter/internal/mailer"
+	"go-starter/internal/progress"
 	"go-starter/internal/server"
+	"go-starter/internal/service"
+	"go-starter/internal/ws"
 )
 
 func main() {
@@ -48,12 +53,30 @@ func run() error {
 		slog.String("database", cfg.Database.Name),
 	)
 
+	redisClient, err := progress.NewRedisClient(ctx, cfg.Redis)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = redisClient.Close() }()
+
+	log.Info("connected to Redis", slog.String("addr", cfg.Redis.Addr()))
+
 	if cfg.App.IsProduction() {
 		gin.SetMode(gin.ReleaseMode)
 	}
 
 	store := database.NewStore(pool)
-	router := server.NewRouter(cfg, log, store)
+	progressStore := progress.NewRedisStore(redisClient, cfg.Email.ProgressTTL)
+	hub := ws.NewHub(log)
+	sender := mailer.NewSimulatedSender(cfg.Email.SendDelay, log)
+	bulkSvc := service.NewBulkEmailService(ctx, store, progressStore, sender, hub, log, cfg.Email)
+	bulkHandler := handler.NewBulkEmailHandler(bulkSvc, hub)
+
+	router := server.NewRouter(cfg, log, server.Dependencies{
+		Store:         store,
+		ProgressStore: progressStore,
+		BulkEmail:     bulkHandler,
+	})
 
 	srv := &http.Server{
 		Addr:         cfg.App.Addr(),
@@ -90,6 +113,7 @@ func run() error {
 		return err
 	}
 
+	bulkSvc.Wait()
 	log.Info("server shutdown complete")
 	return nil
 }

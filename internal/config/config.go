@@ -21,6 +21,8 @@ type Config struct {
 	HTTP     HTTPConfig
 	CORS     CORSConfig
 	Database DatabaseConfig
+	Redis    RedisConfig
+	Email    EmailConfig
 }
 
 // AppConfig defines core service metadata and listening port.
@@ -99,6 +101,26 @@ func (d DatabaseConfig) DSN() string {
 	return u.String()
 }
 
+// RedisConfig defines Redis connection settings for job progress tracking.
+type RedisConfig struct {
+	Host     string `mapstructure:"REDIS_HOST"`
+	Port     string `mapstructure:"REDIS_PORT"`
+	Password string `mapstructure:"REDIS_PASSWORD"`
+	DB       int    `mapstructure:"REDIS_DB"`
+}
+
+// Addr returns the Redis address in "host:port" form.
+func (r RedisConfig) Addr() string {
+	return net.JoinHostPort(r.Host, r.Port)
+}
+
+// EmailConfig controls bulk email worker behavior and Redis progress TTL.
+type EmailConfig struct {
+	SendDelay         time.Duration `mapstructure:"EMAIL_SEND_DELAY"`
+	WorkerConcurrency int           `mapstructure:"EMAIL_WORKER_CONCURRENCY"`
+	ProgressTTL       time.Duration `mapstructure:"EMAIL_PROGRESS_TTL"`
+}
+
 // IsProduction reports whether the service is running in production mode.
 func (a AppConfig) IsProduction() bool {
 	return strings.EqualFold(a.Env, "production") || strings.EqualFold(a.Env, "prod")
@@ -135,6 +157,12 @@ func Load(envFiles ...string) (Config, error) {
 	}
 	if err := unmarshalSection(v, &cfg.Database); err != nil {
 		return Config{}, fmt.Errorf("load database config: %w", err)
+	}
+	if err := unmarshalSection(v, &cfg.Redis); err != nil {
+		return Config{}, fmt.Errorf("load redis config: %w", err)
+	}
+	if err := unmarshalSection(v, &cfg.Email); err != nil {
+		return Config{}, fmt.Errorf("load email config: %w", err)
 	}
 
 	if err := cfg.Validate(); err != nil {
@@ -187,6 +215,15 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("DB_MIN_CONNS", int32(2))
 	v.SetDefault("DB_MAX_CONN_LIFETIME", 30*time.Minute)
 	v.SetDefault("DB_MAX_CONN_IDLE_TIME", 5*time.Minute)
+
+	v.SetDefault("REDIS_HOST", "localhost")
+	v.SetDefault("REDIS_PORT", "6379")
+	v.SetDefault("REDIS_PASSWORD", "")
+	v.SetDefault("REDIS_DB", 0)
+
+	v.SetDefault("EMAIL_SEND_DELAY", 200*time.Millisecond)
+	v.SetDefault("EMAIL_WORKER_CONCURRENCY", 5)
+	v.SetDefault("EMAIL_PROGRESS_TTL", 24*time.Hour)
 }
 
 func unmarshalSection(v *viper.Viper, target any) error {
@@ -219,6 +256,16 @@ func (c Config) Validate() error {
 	}
 	if c.Database.MinConns < 0 || c.Database.MinConns > c.Database.MaxConns {
 		return errors.New("DB_MIN_CONNS must be between 0 and DB_MAX_CONNS")
+	}
+
+	if strings.TrimSpace(c.Redis.Host) == "" {
+		return errors.New("REDIS_HOST must not be empty")
+	}
+	if err := validatePort("REDIS_PORT", c.Redis.Port); err != nil {
+		return err
+	}
+	if c.Email.WorkerConcurrency < 1 {
+		return errors.New("EMAIL_WORKER_CONCURRENCY must be at least 1")
 	}
 
 	return nil

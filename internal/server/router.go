@@ -10,11 +10,19 @@ import (
 	"go-starter/internal/database"
 	"go-starter/internal/handler"
 	"go-starter/internal/middleware"
+	"go-starter/internal/progress"
 	"go-starter/internal/response"
 )
 
+// Dependencies groups optional/required handlers and stores wired into the HTTP router.
+type Dependencies struct {
+	Store         database.Store
+	ProgressStore progress.Store
+	BulkEmail     *handler.BulkEmailHandler
+}
+
 // NewRouter builds and configures the Gin engine with global middleware and routes.
-func NewRouter(cfg config.Config, log *slog.Logger, store database.Store) *gin.Engine {
+func NewRouter(cfg config.Config, log *slog.Logger, deps Dependencies) *gin.Engine {
 	engine := gin.New()
 	engine.HandleMethodNotAllowed = true
 	_ = engine.SetTrustedProxies(nil)
@@ -41,11 +49,19 @@ func NewRouter(cfg config.Config, log *slog.Logger, store database.Store) *gin.E
 	})
 
 	// Health endpoints
-	healthHandler := handler.NewHealthHandler(store)
+	healthHandler := handler.NewHealthHandler(deps.Store, deps.ProgressStore)
 	engine.GET("/health", healthHandler.Health)
 	engine.GET("/health/ready", healthHandler.Ready)
 
-	// Versioned API group — register domain routes here
+	// Bulk email APIs & WebSocket progress endpoints
+	if deps.BulkEmail != nil {
+		engine.POST("/send-bulk-emails", deps.BulkEmail.SendBulkEmails)
+		engine.GET("/jobs/:job_id", deps.BulkEmail.GetJob)
+		engine.GET("/ws/jobs/:job_id", deps.BulkEmail.StreamJobProgress)
+		engine.GET("/ws/dashboard", deps.BulkEmail.StreamDashboard)
+	}
+
+	// Versioned API group — register additional domain routes here
 	apiV1 := engine.Group("/api/v1")
 	_ = apiV1
 
