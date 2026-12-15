@@ -14,7 +14,7 @@ DB_NAME ?= go_starter
 DB_SSLMODE ?= disable
 DATABASE_URL ?= postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?sslmode=$(DB_SSLMODE)
 
-.PHONY: help run build test test-v vet sqlc db-up db-down migrate-up migrate-down tidy
+.PHONY: help run build test test-v test-integration vet sqlc db-up db-down migrate-up migrate-down seed tidy
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -30,6 +30,9 @@ test: ## Run all unit and API tests
 
 test-v: ## Run all tests with verbose output
 	go test -v -race ./...
+
+test-integration: ## Run PostgreSQL integration tests (requires TEST_DATABASE_URL)
+	go test -v -race -tags=integration ./internal/integration/...
 
 vet: ## Run go vet
 	go vet ./...
@@ -54,6 +57,9 @@ migrate-down: ## Apply *.down.sql migrations in reverse order using psql
 		echo "Reverting $$f..."; \
 		PGPASSWORD="$(DB_PASSWORD)" psql -h "$(DB_HOST)" -p "$(DB_PORT)" -U "$(DB_USER)" -d "$(DB_NAME)" -v ON_ERROR_STOP=1 -f "$$f"; \
 	done
+
+seed: ## Apply seed data using psql
+	PGPASSWORD="$(DB_PASSWORD)" psql -h "$(DB_HOST)" -p "$(DB_PORT)" -U "$(DB_USER)" -d "$(DB_NAME)" -v ON_ERROR_STOP=1 -f db/seed/seed.sql
 
 tidy: ## Tidy go.mod and go.sum
 	go mod tidy

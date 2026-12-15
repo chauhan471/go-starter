@@ -20,6 +20,56 @@ type SuccessEnvelope struct {
 	Data any `json:"data"`
 }
 
+// PageMeta describes pagination metadata for list responses.
+type PageMeta struct {
+	Page       int   `json:"page"`
+	PageSize   int   `json:"page_size"`
+	Total      int64 `json:"total"`
+	TotalPages int   `json:"total_pages"`
+}
+
+// PaginatedEnvelope wraps paginated list payloads with metadata.
+type PaginatedEnvelope struct {
+	Data any      `json:"data"`
+	Meta PageMeta `json:"meta"`
+}
+
+// PaginationQuery binds standard page/page_size query parameters.
+type PaginationQuery struct {
+	Page     int `form:"page" binding:"omitempty,min=1"`
+	PageSize int `form:"page_size" binding:"omitempty,min=1,max=100"`
+}
+
+// Normalize returns bounded (page, pageSize, limit, offset) values with defaults (1, 20).
+func (p PaginationQuery) Normalize() (page int, pageSize int, limit int32, offset int32) {
+	page = p.Page
+	if page < 1 {
+		page = 1
+	}
+	pageSize = p.PageSize
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	return page, pageSize, int32(pageSize), int32((page - 1) * pageSize)
+}
+
+// NewPageMeta calculates PageMeta from page, pageSize, and total count.
+func NewPageMeta(page, pageSize int, total int64) PageMeta {
+	totalPages := 0
+	if total > 0 && pageSize > 0 {
+		totalPages = int((total + int64(pageSize) - 1) / int64(pageSize))
+	}
+	return PageMeta{
+		Page:       page,
+		PageSize:   pageSize,
+		Total:      total,
+		TotalPages: totalPages,
+	}
+}
+
 // ErrorEnvelope wraps error JSON payloads consistently.
 type ErrorEnvelope struct {
 	Error     *apperror.AppError `json:"error"`
@@ -29,6 +79,11 @@ type ErrorEnvelope struct {
 // OK writes a 200 JSON response with the provided payload wrapped in {"data": ...}.
 func OK(c *gin.Context, data any) {
 	c.JSON(http.StatusOK, SuccessEnvelope{Data: data})
+}
+
+// OKPaginated writes a 200 JSON response wrapped in {"data": ..., "meta": ...}.
+func OKPaginated(c *gin.Context, data any, meta PageMeta) {
+	c.JSON(http.StatusOK, PaginatedEnvelope{Data: data, Meta: meta})
 }
 
 // Created writes a 201 JSON response with the provided payload wrapped in {"data": ...}.

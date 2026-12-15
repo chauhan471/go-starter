@@ -6,10 +6,62 @@ package db
 
 import (
 	"context"
+
+	"github.com/google/uuid"
 )
 
 type Querier interface {
+	AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error
+	ClearRolePermissions(ctx context.Context, arg ClearRolePermissionsParams) error
+	ClearUserRoles(ctx context.Context, arg ClearUserRolesParams) error
+	CountAuditLogs(ctx context.Context, arg CountAuditLogsParams) (int64, error)
+	CountPermissions(ctx context.Context, arg CountPermissionsParams) (int64, error)
+	CountPermissionsByIDs(ctx context.Context, dollar_1 []uuid.UUID) (int64, error)
+	CountRoles(ctx context.Context, arg CountRolesParams) (int64, error)
+	CountRolesByIDsInTenant(ctx context.Context, arg CountRolesByIDsInTenantParams) (int64, error)
+	CountTenantUsers(ctx context.Context, arg CountTenantUsersParams) (int64, error)
+	CountTenants(ctx context.Context, arg CountTenantsParams) (int64, error)
+	CreateAuditLog(ctx context.Context, arg CreateAuditLogParams) (AuditLog, error)
+	CreatePermission(ctx context.Context, arg CreatePermissionParams) (Permission, error)
+	CreateRefreshToken(ctx context.Context, arg CreateRefreshTokenParams) (RefreshToken, error)
+	CreateRole(ctx context.Context, arg CreateRoleParams) (Role, error)
+	CreateTenant(ctx context.Context, arg CreateTenantParams) (Tenant, error)
+	CreateUser(ctx context.Context, arg CreateUserParams) (User, error)
+	DeleteRole(ctx context.Context, arg DeleteRoleParams) (int64, error)
+	GetPermissionByCode(ctx context.Context, code string) (Permission, error)
+	GetPermissionByID(ctx context.Context, id uuid.UUID) (Permission, error)
+	GetRefreshTokenByHash(ctx context.Context, tokenHash string) (RefreshToken, error)
+	GetRoleByID(ctx context.Context, arg GetRoleByIDParams) (Role, error)
+	GetRoleByName(ctx context.Context, arg GetRoleByNameParams) (Role, error)
+	GetTenantByCode(ctx context.Context, code string) (Tenant, error)
+	GetTenantByID(ctx context.Context, id uuid.UUID) (Tenant, error)
+	GetTenantUserByID(ctx context.Context, arg GetTenantUserByIDParams) (GetTenantUserByIDRow, error)
+	GetTenantUserMembership(ctx context.Context, arg GetTenantUserMembershipParams) (TenantUser, error)
+	GetUserByEmail(ctx context.Context, lower string) (User, error)
+	GetUserByIDGlobal(ctx context.Context, id uuid.UUID) (User, error)
+	GrantRolePermission(ctx context.Context, arg GrantRolePermissionParams) error
+	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
+	ListPermissions(ctx context.Context, arg ListPermissionsParams) ([]Permission, error)
+	ListRolePermissions(ctx context.Context, arg ListRolePermissionsParams) ([]Permission, error)
+	ListRoles(ctx context.Context, arg ListRolesParams) ([]Role, error)
+	ListTenantUsers(ctx context.Context, arg ListTenantUsersParams) ([]ListTenantUsersRow, error)
+	ListTenants(ctx context.Context, arg ListTenantsParams) ([]Tenant, error)
+	ListUserEffectivePermissions(ctx context.Context, arg ListUserEffectivePermissionsParams) ([]string, error)
+	ListUserRoles(ctx context.Context, arg ListUserRolesParams) ([]Role, error)
+	ListUserTenants(ctx context.Context, userID uuid.UUID) ([]ListUserTenantsRow, error)
+	ListUsersRolesInTenant(ctx context.Context, arg ListUsersRolesInTenantParams) ([]ListUsersRolesInTenantRow, error)
 	Ping(ctx context.Context) (int32, error)
+	RevokeRefreshToken(ctx context.Context, arg RevokeRefreshTokenParams) (int64, error)
+	RevokeRefreshTokenByHash(ctx context.Context, tokenHash string) (int64, error)
+	RevokeRolePermission(ctx context.Context, arg RevokeRolePermissionParams) (int64, error)
+	RevokeUserRole(ctx context.Context, arg RevokeUserRoleParams) (int64, error)
+	RevokeUserTenantRefreshTokens(ctx context.Context, arg RevokeUserTenantRefreshTokensParams) error
+	SoftDeleteTenantUser(ctx context.Context, arg SoftDeleteTenantUserParams) (TenantUser, error)
+	UpdateRole(ctx context.Context, arg UpdateRoleParams) (Role, error)
+	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)
+	UpdateTenantUserStatus(ctx context.Context, arg UpdateTenantUserStatusParams) (TenantUser, error)
+	UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) (User, error)
+	UpsertTenantUser(ctx context.Context, arg UpsertTenantUserParams) (TenantUser, error)
 }
 
 var _ Querier = (*Queries)(nil)

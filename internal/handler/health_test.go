@@ -25,6 +25,7 @@ func init() {
 }
 
 type mockStore struct {
+	db.Querier
 	healthErr error
 }
 

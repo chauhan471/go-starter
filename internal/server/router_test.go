@@ -132,4 +132,25 @@ func TestRouter_RequestIDAndErrors(t *testing.T) {
 		assert.Equal(t, http.StatusNoContent, rec.Code)
 		assert.Equal(t, "*", rec.Header().Get("Access-Control-Allow-Origin"))
 	})
+
+	t.Run("serves OpenAPI YAML and Swagger UI", func(t *testing.T) {
+		reqSpec := httptest.NewRequest(http.MethodGet, "/openapi.yaml", nil)
+		recSpec := httptest.NewRecorder()
+		engine.ServeHTTP(recSpec, reqSpec)
+		assert.Equal(t, http.StatusOK, recSpec.Code)
+		assert.Contains(t, recSpec.Body.String(), "openapi: 3.0.3")
+
+		reqUI := httptest.NewRequest(http.MethodGet, "/docs", nil)
+		recUI := httptest.NewRecorder()
+		engine.ServeHTTP(recUI, reqUI)
+		assert.Equal(t, http.StatusOK, recUI.Code)
+		assert.Contains(t, recUI.Body.String(), "SwaggerUIBundle")
+	})
+
+	t.Run("protected route rejects unauthenticated request with 401", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/users", nil)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	})
 }

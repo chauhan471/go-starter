@@ -21,6 +21,23 @@ type Config struct {
 	HTTP     HTTPConfig
 	CORS     CORSConfig
 	Database DatabaseConfig
+	Auth     AuthConfig
+	Cache    CacheConfig
+}
+
+// AuthConfig configures JWT signing, token lifetimes, and password hashing.
+type AuthConfig struct {
+	JWTSecret       string        `mapstructure:"JWT_SECRET"`
+	JWTIssuer       string        `mapstructure:"JWT_ISSUER"`
+	AccessTokenTTL  time.Duration `mapstructure:"JWT_ACCESS_TTL"`
+	RefreshTokenTTL time.Duration `mapstructure:"JWT_REFRESH_TTL"`
+	BcryptCost      int           `mapstructure:"BCRYPT_COST"`
+}
+
+// CacheConfig configures in-memory TTL caches for permissions and tenant status.
+type CacheConfig struct {
+	PermissionTTL   time.Duration `mapstructure:"PERMISSION_CACHE_TTL"`
+	TenantStatusTTL time.Duration `mapstructure:"TENANT_STATUS_CACHE_TTL"`
 }
 
 // AppConfig defines core service metadata and listening port.
@@ -136,6 +153,12 @@ func Load(envFiles ...string) (Config, error) {
 	if err := unmarshalSection(v, &cfg.Database); err != nil {
 		return Config{}, fmt.Errorf("load database config: %w", err)
 	}
+	if err := unmarshalSection(v, &cfg.Auth); err != nil {
+		return Config{}, fmt.Errorf("load auth config: %w", err)
+	}
+	if err := unmarshalSection(v, &cfg.Cache); err != nil {
+		return Config{}, fmt.Errorf("load cache config: %w", err)
+	}
 
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
@@ -187,6 +210,15 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("DB_MIN_CONNS", int32(2))
 	v.SetDefault("DB_MAX_CONN_LIFETIME", 30*time.Minute)
 	v.SetDefault("DB_MAX_CONN_IDLE_TIME", 5*time.Minute)
+
+	v.SetDefault("JWT_SECRET", "dev-insecure-jwt-secret-change-in-production-32bytes")
+	v.SetDefault("JWT_ISSUER", "go-starter")
+	v.SetDefault("JWT_ACCESS_TTL", 15*time.Minute)
+	v.SetDefault("JWT_REFRESH_TTL", 7*24*time.Hour)
+	v.SetDefault("BCRYPT_COST", 10)
+
+	v.SetDefault("PERMISSION_CACHE_TTL", 60*time.Second)
+	v.SetDefault("TENANT_STATUS_CACHE_TTL", 30*time.Second)
 }
 
 func unmarshalSection(v *viper.Viper, target any) error {
@@ -219,6 +251,28 @@ func (c Config) Validate() error {
 	}
 	if c.Database.MinConns < 0 || c.Database.MinConns > c.Database.MaxConns {
 		return errors.New("DB_MIN_CONNS must be between 0 and DB_MAX_CONNS")
+	}
+
+	if strings.TrimSpace(c.Auth.JWTSecret) == "" {
+		return errors.New("JWT_SECRET must not be empty")
+	}
+	if c.App.IsProduction() && len(c.Auth.JWTSecret) < 32 {
+		return errors.New("JWT_SECRET must be at least 32 characters in production")
+	}
+	if c.Auth.AccessTokenTTL <= 0 {
+		return errors.New("JWT_ACCESS_TTL must be positive")
+	}
+	if c.Auth.RefreshTokenTTL <= 0 {
+		return errors.New("JWT_REFRESH_TTL must be positive")
+	}
+	if c.Auth.BcryptCost < 4 || c.Auth.BcryptCost > 31 {
+		return errors.New("BCRYPT_COST must be between 4 and 31")
+	}
+	if c.Cache.PermissionTTL < 0 {
+		return errors.New("PERMISSION_CACHE_TTL must be non-negative")
+	}
+	if c.Cache.TenantStatusTTL < 0 {
+		return errors.New("TENANT_STATUS_CACHE_TTL must be non-negative")
 	}
 
 	return nil

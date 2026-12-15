@@ -1,13 +1,18 @@
-# Go Backend Starter (`go-starter`)
+# Multi-Tenant User Management System (Go + PostgreSQL)
 
-A reusable, production-ready Go backend boilerplate built with:
+A production-structured, multi-tenant User Management & RBAC System built on Go (`Gin`), PostgreSQL (`pgxpool` + `sqlc`), bcrypt password hashing, tenant-scoped JWT authentication with refresh token rotation, cached permission evaluation, and immutable audit logging.
 
-- **[Gin](https://github.com/gin-gonic/gin)** — HTTP web framework & routing
-- **[Viper](https://github.com/spf13/viper) + [godotenv](https://github.com/joho/godotenv)** — Environment-variable configuration (loads `.env` if present; no YAML/JSON config file required)
-- **[PostgreSQL](https://www.postgresql.org/) + [pgx/v5](https://github.com/jackc/pgx)** — Connection pooling (`pgxpool`) & transactions
-- **[sqlc](https://sqlc.dev/)** — Type-safe Go query & interface generation from SQL
-- **`log/slog`** — Structured logging (text in development, JSON in production)
-- **`testify` + `httptest`** — Unit & API testing with mockable `database.Store`
+---
+
+## Key Features
+
+- **Tenants**: Create and manage organizations (`name`, unique `code`, `active`/`suspended` status). Suspending a tenant immediately blocks logins and active API access.
+- **Multi-Tenant Users**: Create, update, soft-delete, and list users with pagination and filtering. One global user identity (`email`) can belong to multiple tenants with independent memberships and roles; deleting a user in one tenant preserves their memberships in other tenants.
+- **Tenant-Specific RBAC**: Create roles per tenant, assign multiple roles per user per tenant, and map `resource:action` permissions (e.g., `user:create`, `role:assign`, `audit:read`) to roles.
+- **Authentication & Refresh Rotation**: Email/password login (`bcrypt`), HS256 JWT access tokens + revocable SHA-256-hashed refresh tokens scoped to one tenant, automatic token rotation, and reuse detection.
+- **Authorization (`401` vs `403`)**: Middleware validates JWT (`401`) and enforces required permissions (`403`) using a stampede-protected (`singleflight`) in-memory TTL cache with immediate invalidation on role/permission mutations.
+- **Strict Tenant Isolation (`404`)**: `tenant_id` is extracted exclusively from the verified JWT—request headers/params cannot override it. Cross-tenant resource access returns `404 Not Found`. Composite foreign keys enforce tenant boundaries in PostgreSQL as well.
+- **Audit Logging**: Immutable, tenant-scoped trail tracking `auth.login`, `auth.login_failed`, `auth.refresh`, `auth.logout`, `tenant.*`, `user.*`, `role.*`, `user_role.*`, `role_permission.*`, and `permission.create`.
 
 ---
 
@@ -15,95 +20,137 @@ A reusable, production-ready Go backend boilerplate built with:
 
 ```text
 .
-├── cmd/api/main.go             # Entry point & graceful HTTP server shutdown
+├── cmd/api/main.go                     # Entry point & graceful HTTP shutdown
 ├── db/
-│   ├── migrations/             # SQL migrations (also used as sqlc schema)
-│   └── queries/                # sqlc SQL query definitions
+│   ├── migrations/                     # SQL schema migrations (also sqlc schema)
+│   ├── queries/                        # sqlc query definitions per domain
+│   └── seed/seed.sql                   # Idempotent sample tenants, users, roles
+├── docs/
+│   ├── design-doc.md                   # 1–2 page architecture & design document
+│   ├── er-diagram.md                   # Database ER diagram (Mermaid) & index summary
+│   ├── openapi.yaml                    # OpenAPI 3.0.3 API specification
+│   ├── embed.go                        # Embedded OpenAPI & Swagger UI handlers
+│   └── postman_collection.json         # Postman v2.1 collection
 ├── internal/
-│   ├── apperror/               # Typed HTTP/app errors & PG/validation mapping
-│   ├── config/                 # Viper + godotenv env-only config loader
-│   ├── database/               # Reusable pgxpool connector & Store (with ExecTx)
-│   ├── db/                     # sqlc-generated models, Queries, and Querier
-│   ├── handler/                # HTTP handlers (health & readiness)
-│   ├── logger/                 # slog logger builder
-│   ├── middleware/             # RequestID, RequestLogger, Recovery, CORS, ErrorHandler
-│   ├── response/               # Consistent JSON responses & binding helpers
-│   └── server/                 # Gin router setup & 404/405 handlers
-├── .env.example                # Environment variable template
-├── docker-compose.yml          # Optional PostgreSQL container
-├── Makefile                    # Common dev commands
-└── sqlc.yaml                   # sqlc configuration (pgx/v5 + interface generation)
+│   ├── apperror/                       # Structured HTTP errors & PG/validation mapping
+│   ├── audit/                          # Audit logging (repository, service, handler)
+│   ├── auth/                           # JWT, bcrypt, login/refresh/logout/me
+│   ├── config/                         # Viper + godotenv configuration
+│   ├── database/                       # pgxpool & Store (ExecTx)
+│   ├── db/                             # sqlc-generated models & Querier
+│   ├── handler/                        # Health & readiness handlers
+│   ├── integration/                    # PostgreSQL end-to-end integration tests
+│   ├── logger/                         # slog logger
+│   ├── middleware/                     # RequestID, Logger, Recovery, CORS, Authenticate, RequirePermission
+│   ├── permission/                     # Permission catalog & singleflight TTL cache
+│   ├── response/                       # Consistent JSON & pagination envelopes
+│   ├── role/                           # Tenant role CRUD & role-permission mappings
+│   ├── server/                         # Gin router & Swagger routes
+│   ├── tenant/                         # Tenant CRUD & status cache invalidation
+│   └── user/                           # Multi-tenant user CRUD & role assignment
+├── Dockerfile
+├── docker-compose.yml                  # PostgreSQL + API with auto-migrations & seed
+├── Makefile
+└── sqlc.yaml
 ```
 
 ---
 
 ## Quick Start
 
-### 1. Prerequisites
+### Option A: Docker Compose (Recommended)
 
-- Go 1.24+
-- PostgreSQL (local service or Docker)
-- [`sqlc`](https://docs.sqlc.dev/en/latest/overview/install.html):
-  ```bash
-  go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
-  ```
-
-### 2. Configure Environment
+Starts PostgreSQL 17 (automatically running migrations + `db/seed/seed.sql` on initial boot) and the Go API server on port `8080`:
 
 ```bash
-cp .env.example .env
+docker compose up --build -d
 ```
 
-Edit `.env` with your PostgreSQL credentials (`DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`) and `APP_PORT`.
-
-### 3. Start PostgreSQL & Apply Migrations
-
-If using Docker:
+Verify health and open Swagger UI:
 
 ```bash
-make db-up
-```
-
-Apply SQL migrations:
-
-```bash
-make migrate-up
-```
-
-### 4. Run & Verify
-
-```bash
-make run
-```
-
-Check liveness and database readiness:
-
-```bash
-curl http://localhost:8080/health
-# {"status":"running"}
-
 curl http://localhost:8080/health/ready
 # {"status":"ready"}
+
+# Interactive Swagger UI: http://localhost:8080/docs
+# Raw OpenAPI YAML:     http://localhost:8080/openapi.yaml
 ```
+
+### Option B: Local Go + PostgreSQL
+
+1. **Prerequisites**: Go 1.24+, PostgreSQL 15+ (or `make db-up`), `psql`, and optionally [`sqlc`](https://docs.sqlc.dev/en/latest/overview/install.html).
+2. **Configure environment**:
+   ```bash
+   cp .env.example .env
+   ```
+3. **Start PostgreSQL, apply migrations, and load seed data**:
+   ```bash
+   make db-up
+   make migrate-up
+   make seed
+   ```
+4. **Run the API**:
+   ```bash
+   make run
+   ```
 
 ---
 
-## Common Commands
+## Seeded Demo Credentials
+
+All seeded users in [db/seed/seed.sql](file:///home/mukesh/projects/go-starter/db/seed/seed.sql) use the password `Password@123!`:
+
+| Email | Tenant Code(s) | Role(s) | Notes |
+|---|---|---|---|
+| `admin@acme.test` | `acme` | `admin` | Platform super-admin (`is_platform_admin = true`) |
+| `alice@example.com` | `acme`, `globex` | `manager` (acme), `viewer` (globex) | Multi-tenant user example |
+| `bob@globex.test` | `globex` | `admin` | Globex tenant admin |
+| `carol@acme.test` | `acme`, `suspended-co` | `viewer` | Demonstrates suspended-tenant rejection on `suspended-co` |
+
+Example login:
 
 ```bash
-make test       # Run all tests with race detector
-make vet        # Run go vet
-make build      # Build binary to bin/api
-make sqlc       # Regenerate internal/db from db/migrations and db/queries
-make migrate-up # Apply *.up.sql files via psql
+curl -s -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"admin@acme.test","password":"Password@123!","tenant_code":"acme"}'
 ```
 
 ---
 
-## Extending the Boilerplate
+## API Overview & Documentation
 
-1. **Add a table**: Create `db/migrations/000002_<name>.up.sql` and `.down.sql`.
-2. **Add SQL queries**: Create `db/queries/<name>.sql` with `-- name: ...` annotations.
-3. **Generate Go code**: Run `make sqlc`. `database.Store` automatically inherits all new `db.Querier` methods.
-4. **Add handlers/services**: Depend on `database.Store` (or `db.Querier`), bind requests with `response.BindJSON` / `BindQuery` / `BindURI`, return errors via `response.Error(c, err)` or `c.Error(err)`, and register routes under `/api/v1` in `internal/server/router.go`.
-5. **Reusing as a new project**: Replace `module go-starter` in `go.mod` and update the import prefix `go-starter/` across `.go` files.
+- **Swagger UI**: `GET /docs`
+- **OpenAPI 3.0 Spec**: `GET /openapi.yaml` ([docs/openapi.yaml](file:///home/mukesh/projects/go-starter/docs/openapi.yaml))
+- **Postman Collection**: [docs/postman_collection.json](file:///home/mukesh/projects/go-starter/docs/postman_collection.json)
+
+| Group | Endpoints |
+|---|---|
+| **Auth** | `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`, `GET /api/v1/auth/tenants` |
+| **Tenants** | `POST /api/v1/tenants`, `GET /api/v1/tenants`, `GET /api/v1/tenants/current`, `GET /api/v1/tenants/:id`, `PATCH /api/v1/tenants/:id` |
+| **Users** | `POST /api/v1/users`, `GET /api/v1/users`, `GET /api/v1/users/:id`, `PATCH /api/v1/users/:id`, `DELETE /api/v1/users/:id`, `GET/PUT/POST /api/v1/users/:id/roles`, `DELETE /api/v1/users/:id/roles/:roleId` |
+| **Roles** | `POST /api/v1/roles`, `GET /api/v1/roles`, `GET /api/v1/roles/:id`, `PATCH /api/v1/roles/:id`, `DELETE /api/v1/roles/:id`, `PUT/POST /api/v1/roles/:id/permissions`, `DELETE /api/v1/roles/:id/permissions/:permissionId` |
+| **Permissions** | `GET /api/v1/permissions`, `POST /api/v1/permissions` |
+| **Audit Logs** | `GET /api/v1/audit-logs` |
+
+---
+
+## Running Tests
+
+```bash
+# Unit tests (with race detector)
+make test
+
+# End-to-end PostgreSQL integration tests (requires running PostgreSQL; defaults to go_starter_test)
+TEST_DATABASE_URL="postgres://postgres:postgres@localhost:5432/go_starter_test?sslmode=disable" make test-integration
+
+# Static analysis & binary build
+make vet
+make build
+```
+
+---
+
+## Design & Architecture Docs
+
+- **Database ER Diagram**: [docs/er-diagram.md](file:///home/mukesh/projects/go-starter/docs/er-diagram.md)
+- **System Design Document**: [docs/design-doc.md](file:///home/mukesh/projects/go-starter/docs/design-doc.md)

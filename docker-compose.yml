@@ -11,11 +11,45 @@ services:
       - "${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./db/migrations/000001_init.up.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+      - ./db/migrations/000002_multi_tenant_rbac.up.sql:/docker-entrypoint-initdb.d/02_multi_tenant_rbac.sql:ro
+      - ./db/seed/seed.sql:/docker-entrypoint-initdb.d/03_seed.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-go_starter}"]
       interval: 5s
       timeout: 5s
       retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: go_starter_api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${APP_NAME:-go-starter}
+      APP_ENV: ${APP_ENV:-development}
+      APP_PORT: ${APP_PORT:-8080}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      LOG_FORMAT: ${LOG_FORMAT:-text}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      DB_PASSWORD: ${DB_PASSWORD:-postgres}
+      DB_NAME: ${DB_NAME:-go_starter}
+      DB_SSLMODE: disable
+      JWT_SECRET: ${JWT_SECRET:-dev-insecure-jwt-secret-change-in-production-32bytes}
+      JWT_ISSUER: ${JWT_ISSUER:-go-starter}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-168h}
+      BCRYPT_COST: ${BCRYPT_COST:-10}
+      PERMISSION_CACHE_TTL: ${PERMISSION_CACHE_TTL:-60s}
+      TENANT_STATUS_CACHE_TTL: ${TENANT_STATUS_CACHE_TTL:-30s}
+    ports:
+      - "${APP_PORT:-8080}:8080"
 
 volumes:
   postgres_data:

@@ -28,8 +28,10 @@ func TestLoad_Defaults(t *testing.T) {
 }
 
 func TestLoad_FromEnvVars(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
 	t.Setenv("APP_PORT", "9090")
 	t.Setenv("APP_ENV", "production")
+	t.Setenv("JWT_SECRET", "prod-secret-key-with-more-than-32-chars")
 	t.Setenv("DB_HOST", "db.internal")
 	t.Setenv("DB_PORT", "5433")
 	t.Setenv("DB_USER", "appuser")
@@ -48,11 +50,17 @@ func TestLoad_FromEnvVars(t *testing.T) {
 }
 
 func TestLoad_FromDotEnvFile(t *testing.T) {
-	t.Cleanup(func() {
-		_ = os.Unsetenv("APP_NAME")
-		_ = os.Unsetenv("APP_PORT")
-		_ = os.Unsetenv("DB_NAME")
-	})
+	for _, k := range []string{"APP_NAME", "APP_PORT", "DB_NAME"} {
+		orig, had := os.LookupEnv(k)
+		_ = os.Unsetenv(k)
+		t.Cleanup(func() {
+			if had {
+				_ = os.Setenv(k, orig)
+			} else {
+				_ = os.Unsetenv(k)
+			}
+		})
+	}
 
 	envPath := filepath.Join(t.TempDir(), ".env")
 	err := os.WriteFile(envPath, []byte("APP_NAME=custom-api\nAPP_PORT=7070\nDB_NAME=custom_db\n"), 0o600)
@@ -72,4 +80,13 @@ func TestLoad_ValidationErrors(t *testing.T) {
 	_, err := config.Load(filepath.Join(t.TempDir(), "nonexistent.env"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "APP_PORT")
+}
+
+func TestLoad_AuthAndCacheValidation(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("JWT_SECRET", "too-short")
+
+	_, err := config.Load(filepath.Join(t.TempDir(), "nonexistent.env"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "JWT_SECRET")
 }
