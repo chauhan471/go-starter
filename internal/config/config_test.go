@@ -13,6 +13,15 @@ import (
 )
 
 func TestLoad_Defaults(t *testing.T) {
+	// Make exports .env values, including the bootstrap database user.
+	// Viper treats empty environment values as unset.
+	for _, key := range []string{
+		"APP_NAME", "APP_ENV", "APP_PORT", "HTTP_READ_TIMEOUT",
+		"DATABASE_URL", "DB_HOST", "DB_PORT", "DB_USER", "DB_NAME",
+	} {
+		t.Setenv(key, "")
+	}
+
 	cfg, err := config.Load(filepath.Join(t.TempDir(), "nonexistent.env"))
 	require.NoError(t, err)
 
