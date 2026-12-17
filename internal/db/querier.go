@@ -12,6 +12,7 @@ import (
 
 type Querier interface {
 	AssignUserRole(ctx context.Context, arg AssignUserRoleParams) error
+	CanDelegate(ctx context.Context, arg CanDelegateParams) (*bool, error)
 	ClearRolePermissions(ctx context.Context, arg ClearRolePermissionsParams) error
 	ClearUserRoles(ctx context.Context, arg ClearUserRolesParams) error
 	CountAuditLogs(ctx context.Context, arg CountAuditLogsParams) (int64, error)
@@ -40,6 +41,7 @@ type Querier interface {
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	GetUserByIDGlobal(ctx context.Context, id uuid.UUID) (User, error)
 	GrantRolePermission(ctx context.Context, arg GrantRolePermissionParams) error
+	HasActiveAdmin(ctx context.Context, tenantID uuid.UUID) (bool, error)
 	ListAuditLogs(ctx context.Context, arg ListAuditLogsParams) ([]ListAuditLogsRow, error)
 	ListPermissions(ctx context.Context, arg ListPermissionsParams) ([]Permission, error)
 	ListRolePermissions(ctx context.Context, arg ListRolePermissionsParams) ([]Permission, error)
@@ -50,6 +52,8 @@ type Querier interface {
 	ListUserRoles(ctx context.Context, arg ListUserRolesParams) ([]Role, error)
 	ListUserTenants(ctx context.Context, userID uuid.UUID) ([]ListUserTenantsRow, error)
 	ListUsersRolesInTenant(ctx context.Context, arg ListUsersRolesInTenantParams) ([]ListUsersRolesInTenantRow, error)
+	// Serialize RBAC changes before reading permissions or checking admin survival.
+	LockTenantRBAC(ctx context.Context, id uuid.UUID) error
 	Ping(ctx context.Context) (int32, error)
 	RevokeRefreshToken(ctx context.Context, arg RevokeRefreshTokenParams) (int64, error)
 	RevokeRefreshTokenByHash(ctx context.Context, tokenHash string) (int64, error)

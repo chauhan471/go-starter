@@ -761,6 +761,7 @@ components:
           type: string
         password:
           type: string
+          description: Only the account owner can change their global password.
         status:
           type: string
           enum: [active, suspended]

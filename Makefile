@@ -10,6 +10,7 @@ DB_HOST ?= localhost
 DB_PORT ?= 5432
 DB_USER ?= postgres
 DB_PASSWORD ?= postgres
+APP_DB_PASSWORD ?= local-app-password
 DB_NAME ?= go_starter
 DB_SSLMODE ?= disable
 DATABASE_URL ?= postgres://$(DB_USER):$(DB_PASSWORD)@$(DB_HOST):$(DB_PORT)/$(DB_NAME)?sslmode=$(DB_SSLMODE)
@@ -20,7 +21,7 @@ help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 run: ## Run the API server locally
-	go run ./cmd/api
+	DB_USER=go_starter_app DB_PASSWORD="$(APP_DB_PASSWORD)" go run ./cmd/api
 
 build: ## Build the API binary
 	go build -o $(APP_BIN) ./cmd/api

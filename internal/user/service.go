@@ -12,6 +12,7 @@ import (
 	"go-starter/internal/audit"
 	"go-starter/internal/auth"
 	"go-starter/internal/db"
+	"go-starter/internal/rbac"
 	"go-starter/internal/response"
 )
 
@@ -64,14 +65,11 @@ func (s *service) Create(ctx context.Context, tenantID, actorID uuid.UUID, req C
 
 	var created UserDTO
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
-		if len(roleIDs) > 0 {
-			count, txErr := s.repo.CountRolesInTenant(ctx, q, tenantID, roleIDs)
-			if txErr != nil {
-				return txErr
-			}
-			if int(count) != len(roleIDs) {
-				return apperror.NotFound("one or more roles not found")
-			}
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
+		if err := s.validateGrants(ctx, q, tenantID, actorID, roleIDs); err != nil {
+			return err
 		}
 
 		var targetUserID uuid.UUID
@@ -235,11 +233,17 @@ func (s *service) Update(ctx context.Context, tenantID, actorID, userID uuid.UUI
 
 	var updated UserDTO
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
 		// Ensure target user has an active/non-deleted membership in caller's tenant first (404 otherwise).
 		if _, txErr := s.repo.GetMembership(ctx, q, tenantID, userID); txErr != nil {
 			return txErr
 		}
 
+		if hashPtr != nil && actorID != userID {
+			return apperror.Forbidden("only the account owner can change their global password")
+		}
 		if namePtr != nil || hashPtr != nil {
 			if _, txErr := s.repo.UpdateGlobalProfile(ctx, q, userID, namePtr, hashPtr); txErr != nil {
 				return txErr
@@ -247,10 +251,17 @@ func (s *service) Update(ctx context.Context, tenantID, actorID, userID uuid.UUI
 		}
 
 		if statusPtr != nil {
+			if *statusPtr == StatusSuspended && actorID == userID {
+				return apperror.Forbidden("cannot remove your own access")
+			}
 			if _, txErr := s.repo.UpdateMembershipStatus(ctx, q, tenantID, userID, *statusPtr); txErr != nil {
 				return txErr
 			}
 			if *statusPtr == StatusSuspended {
+				if err := rbac.RequireAdmin(ctx, q, tenantID); err != nil {
+					return err
+				}
+
 				if txErr := s.repo.RevokeTenantTokens(ctx, q, tenantID, userID); txErr != nil {
 					return txErr
 				}
@@ -299,11 +310,17 @@ func (s *service) Update(ctx context.Context, tenantID, actorID, userID uuid.UUI
 
 func (s *service) Delete(ctx context.Context, tenantID, actorID, userID uuid.UUID) error {
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
 		existing, txErr := s.repo.GetByID(ctx, q, tenantID, userID)
 		if txErr != nil {
 			return txErr
 		}
 
+		if actorID == userID {
+			return apperror.Forbidden("cannot remove your own access")
+		}
 		if _, txErr := s.repo.SoftDeleteMembership(ctx, q, tenantID, userID); txErr != nil {
 			return txErr
 		}
@@ -311,6 +328,9 @@ func (s *service) Delete(ctx context.Context, tenantID, actorID, userID uuid.UUI
 			return txErr
 		}
 
+		if err := rbac.RequireAdmin(ctx, q, tenantID); err != nil {
+			return err
+		}
 		if s.audit != nil {
 			if txErr := s.audit.RecordTx(ctx, q, audit.RecordInput{
 				TenantID:   &tenantID,
@@ -349,20 +369,20 @@ func (s *service) SetRoles(ctx context.Context, tenantID, actorID, userID uuid.U
 	var roles []RoleSummaryDTO
 
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
 		if _, txErr := s.repo.GetMembership(ctx, q, tenantID, userID); txErr != nil {
 			return txErr
 		}
 
-		if len(roleIDs) > 0 {
-			count, txErr := s.repo.CountRolesInTenant(ctx, q, tenantID, roleIDs)
-			if txErr != nil {
-				return txErr
-			}
-			if int(count) != len(roleIDs) {
-				return apperror.NotFound("one or more roles not found")
-			}
+		if err := s.validateGrants(ctx, q, tenantID, actorID, roleIDs); err != nil {
+			return err
 		}
 
+		if actorID == userID {
+			return apperror.Forbidden("cannot remove your own access")
+		}
 		if txErr := s.repo.ClearUserRoles(ctx, q, tenantID, userID); txErr != nil {
 			return txErr
 		}
@@ -378,6 +398,9 @@ func (s *service) SetRoles(ctx context.Context, tenantID, actorID, userID uuid.U
 			return txErr
 		}
 
+		if err := rbac.RequireAdmin(ctx, q, tenantID); err != nil {
+			return err
+		}
 		if s.audit != nil {
 			if txErr := s.audit.RecordTx(ctx, q, audit.RecordInput{
 				TenantID:   &tenantID,
@@ -412,16 +435,15 @@ func (s *service) AssignRoles(ctx context.Context, tenantID, actorID, userID uui
 
 	var roles []RoleSummaryDTO
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
 		if _, txErr := s.repo.GetMembership(ctx, q, tenantID, userID); txErr != nil {
 			return txErr
 		}
 
-		count, txErr := s.repo.CountRolesInTenant(ctx, q, tenantID, roleIDs)
-		if txErr != nil {
-			return txErr
-		}
-		if int(count) != len(roleIDs) {
-			return apperror.NotFound("one or more roles not found")
+		if err := s.validateGrants(ctx, q, tenantID, actorID, roleIDs); err != nil {
+			return err
 		}
 
 		for _, rid := range roleIDs {
@@ -430,6 +452,7 @@ func (s *service) AssignRoles(ctx context.Context, tenantID, actorID, userID uui
 			}
 		}
 
+		var txErr error
 		roles, txErr = s.repo.ListUserRoles(ctx, q, tenantID, userID)
 		if txErr != nil {
 			return txErr
@@ -463,10 +486,16 @@ func (s *service) AssignRoles(ctx context.Context, tenantID, actorID, userID uui
 
 func (s *service) RevokeRole(ctx context.Context, tenantID, actorID, userID, roleID uuid.UUID) error {
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
 		if _, txErr := s.repo.GetMembership(ctx, q, tenantID, userID); txErr != nil {
 			return txErr
 		}
 
+		if actorID == userID {
+			return apperror.Forbidden("cannot remove your own access")
+		}
 		rows, txErr := s.repo.RevokeUserRole(ctx, q, tenantID, userID, roleID)
 		if txErr != nil {
 			return txErr
@@ -475,6 +504,9 @@ func (s *service) RevokeRole(ctx context.Context, tenantID, actorID, userID, rol
 			return apperror.NotFound("user role assignment not found")
 		}
 
+		if err := rbac.RequireAdmin(ctx, q, tenantID); err != nil {
+			return err
+		}
 		if s.audit != nil {
 			if txErr := s.audit.RecordTx(ctx, q, audit.RecordInput{
 				TenantID:   &tenantID,
@@ -499,6 +531,20 @@ func (s *service) RevokeRole(ctx context.Context, tenantID, actorID, userID, rol
 		s.cacheInvalidator.InvalidateUser(tenantID, userID)
 	}
 	return nil
+}
+
+func (s *service) validateGrants(ctx context.Context, q db.Querier, tenantID, actorID uuid.UUID, roleIDs []uuid.UUID) error {
+	if len(roleIDs) == 0 {
+		return nil
+	}
+	count, err := s.repo.CountRolesInTenant(ctx, q, tenantID, roleIDs)
+	if err != nil {
+		return err
+	}
+	if int(count) != len(roleIDs) {
+		return apperror.NotFound("one or more roles not found")
+	}
+	return rbac.RequireDelegation(ctx, q, tenantID, actorID, roleIDs, nil)
 }
 
 func uniqueUUIDs(in []uuid.UUID) []uuid.UUID {

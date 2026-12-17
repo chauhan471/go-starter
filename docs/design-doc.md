@@ -50,6 +50,9 @@ The system uses a **Shared Database, Shared Schema** model discriminated by `ten
 ### RBAC Model
 - **Permissions** follow a canonical `resource:action` format (e.g., `user:create`, `role:assign`, `audit:read`). Core permissions are seeded in migrations, and custom permissions can be added via `POST /api/v1/permissions`.
 - **Roles** are strictly tenant-specific (`UNIQUE (tenant_id, name)`). Users can hold multiple roles per tenant (`user_roles`).
+- **Database access**. Compose provisions the schema and demo records as the bootstrap owner. The API login has table-specific DML grants, including only SELECT and INSERT on audit logs. It still has access across tenants, so tenant isolation depends on application queries. A compromised runtime login could read other tenants or insert false audit events.
+- **Delegation**. User and role writes lock the tenant row before checking grants against live database permissions. Any requested permission absent from the actor's effective set returns 403, including permissions inherited through requested roles. This serializes writes within a tenant, while separate tenants can proceed concurrently.
+- **Admin continuity**. The system role identifies an administrator independently of its name. The API protects this role from deletion, edits and permission removal. Self-deletion, suspension, role replacement and revocation return 403. Changes leaving no active administrator roll back with 409. Only the account owner can change a shared password through user updates.
 - **Effective permissions** for `(tenant_id, user_id)` are computed as the union (`SELECT DISTINCT p.code`) of permissions across all roles assigned to the user in that tenant, provided `tenant_users.deleted_at IS NULL AND tenant_users.status = 'active'`.
 
 ### Token Lifecycle & `401` vs `403`

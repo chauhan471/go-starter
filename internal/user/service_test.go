@@ -57,7 +57,9 @@ func newStubUserRepo() *stubUserRepo {
 
 func memKey(tid, uid uuid.UUID) string { return tid.String() + ":" + uid.String() }
 
-func (r *stubUserRepo) ExecTx(_ context.Context, fn func(db.Querier) error) error { return fn(nil) }
+func (r *stubUserRepo) ExecTx(_ context.Context, fn func(db.Querier) error) error {
+	return fn(testGrants{})
+}
 func (r *stubUserRepo) GetGlobalByEmail(_ context.Context, _ db.Querier, email string) (db.User, error) {
 	u, ok := r.usersByEmail[email]
 	if !ok {
@@ -245,3 +247,12 @@ func TestUserService_MultiTenantLinkingAndSoftDeleteIsolation(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "alice@example.com", stillInB.Email)
 }
+
+type testGrants struct{ db.Querier }
+
+func (testGrants) LockTenantRBAC(context.Context, uuid.UUID) error { return nil }
+func (testGrants) CanDelegate(context.Context, db.CanDelegateParams) (*bool, error) {
+	ok := true
+	return &ok, nil
+}
+func (testGrants) HasActiveAdmin(context.Context, uuid.UUID) (bool, error) { return true, nil }

@@ -250,9 +250,11 @@ func TestMultiTenantUMS_EndToEnd(t *testing.T) {
 
 	// Create 'manager' role in Acme with user:read, user:create
 	rec = doJSON(t, engine, http.MethodPost, "/api/v1/roles", acmeToken, map[string]any{
-		"name":           "manager",
-		"description":    "Manages users",
-		"permission_ids": []string{permByCode["user:read"], permByCode["user:create"]},
+		"name":        "manager",
+		"description": "Manages users",
+		"permission_ids": []string{permByCode["user:read"], permByCode["user:create"],
+			permByCode["role:assign"], permByCode["permission:assign"], permByCode["role:create"],
+			permByCode["user:update"], permByCode["user:delete"]},
 	})
 	require.Equal(t, http.StatusCreated, rec.Code)
 	acmeManagerRole := decodeData[map[string]any](t, rec)
@@ -293,6 +295,52 @@ func TestMultiTenantUMS_EndToEnd(t *testing.T) {
 	})
 	require.Equal(t, http.StatusOK, rec.Code)
 	aliceAcmeLogin := decodeData[auth.LoginResponse](t, rec)
+
+	t.Run("delegation and administrator safeguards", func(t *testing.T) {
+		rec := doJSON(t, engine, "GET", "/api/v1/roles?search=admin", acmeToken, nil)
+		adminRole := decodeData[[]map[string]any](t, rec)[0]["id"].(string)
+		admin := "/api/v1/users/" + acmeAdminLogin.User.ID.String()
+		alice := "/api/v1/users/" + aliceID
+		system := "/api/v1/roles/" + adminRole
+		manager := "/api/v1/roles/" + acmeManagerRoleID
+		elevated := map[string]any{"role_ids": []string{adminRole}}
+		clear := map[string]any{"role_ids": []string{}}
+		audit := map[string]any{"permission_ids": []string{permByCode["user:read"], permByCode["audit:read"]}}
+		suspend := map[string]string{"status": "suspended"}
+		token := aliceAcmeLogin.AccessToken
+		for _, tc := range []struct {
+			token, method, path string
+			body                any
+			want                int
+		}{
+			{token, "POST", alice + "/roles", elevated, 403},
+			{token, "PUT", admin + "/roles", elevated, 403},
+			{token, "POST", "/api/v1/users", map[string]any{"email": "eve@example.com", "full_name": "Eve", "password": "Password@123!", "role_ids": []string{adminRole}}, 403},
+			{token, "POST", "/api/v1/roles", map[string]any{"name": "elevated", "permission_ids": audit["permission_ids"]}, 403},
+			{token, "POST", manager + "/permissions", audit, 403},
+			{token, "PUT", manager + "/permissions", audit, 403},
+			{token, "GET", "/api/v1/audit-logs", nil, 403},
+			{token, "PATCH", admin, map[string]string{"password": "Changed@123!"}, 403},
+			{token, "DELETE", admin + "/roles/" + adminRole, nil, 409},
+			{token, "PUT", admin + "/roles", clear, 409},
+			{token, "PATCH", admin, suspend, 409},
+			{token, "DELETE", admin, nil, 409},
+			{acmeToken, "DELETE", admin + "/roles/" + adminRole, nil, 403},
+			{acmeToken, "PUT", admin + "/roles", clear, 403},
+			{acmeToken, "PATCH", admin, suspend, 403},
+			{acmeToken, "DELETE", admin, nil, 403},
+			{acmeToken, "DELETE", system, nil, 403},
+			{acmeToken, "PUT", system + "/permissions", audit, 403},
+			{acmeToken, "DELETE", system + "/permissions/" + permByCode["role:assign"], nil, 403},
+			{acmeToken, "GET", "/api/v1/audit-logs", nil, 200},
+			{acmeToken, "POST", alice + "/roles", elevated, 200},
+			{acmeToken, "DELETE", alice + "/roles/" + adminRole, nil, 204},
+			{token, "GET", "/api/v1/audit-logs", nil, 403},
+		} {
+			r := doJSON(t, engine, tc.method, tc.path, tc.token, tc.body)
+			require.Equal(t, tc.want, r.Code, "%s %s %s", tc.method, tc.path, r.Body.String())
+		}
+	})
 
 	// Alice lists her tenants -> sees both Acme and Globex
 	rec = doJSON(t, engine, http.MethodGet, "/api/v1/auth/tenants", aliceAcmeLogin.AccessToken, nil)
@@ -437,4 +485,35 @@ func TestMultiTenantUMS_EndToEnd(t *testing.T) {
 	for _, entry := range auditPage.Data {
 		assert.Equal(t, acmeID, entry.TenantID, "audit log leaked cross-tenant entry")
 	}
+}
+
+func TestConcurrentAdminRevocation(t *testing.T) {
+	engine, pool, tenant := setupIntegrationEnv(t)
+	login := func(email string) auth.LoginResponse {
+		rec := doJSON(t, engine, "POST", "/api/v1/auth/login", "", map[string]string{"email": email, "password": "Password@123!", "tenant_code": "acme"})
+		require.Equal(t, 200, rec.Code)
+		return decodeData[auth.LoginResponse](t, rec)
+	}
+	first := login("super@acme.test")
+	rec := doJSON(t, engine, "GET", "/api/v1/roles?search=admin", first.AccessToken, nil)
+	roleID := decodeData[[]map[string]any](t, rec)[0]["id"].(string)
+	rec = doJSON(t, engine, "POST", "/api/v1/users", first.AccessToken, map[string]any{"email": "second@acme.test", "full_name": "Second Admin", "password": "Password@123!", "role_ids": []string{roleID}})
+	require.Equal(t, 201, rec.Code)
+	second := login("second@acme.test")
+	start := make(chan struct{})
+	results := make(chan int, 2)
+	revoke := func(actor, target auth.LoginResponse) {
+		<-start
+		results <- doJSON(t, engine, "DELETE", "/api/v1/users/"+target.User.ID.String()+"/roles/"+roleID, actor.AccessToken, nil).Code
+	}
+	go revoke(first, second)
+	go revoke(second, first)
+	close(start)
+	// The loser may hit middleware after cache invalidation or the transaction guard.
+	codes := []int{<-results, <-results}
+	require.Contains(t, codes, 204)
+	require.True(t, codes[0] == 403 || codes[0] == 409 || codes[1] == 403 || codes[1] == 409, "responses: %v", codes)
+	ok, err := db.New(pool).HasActiveAdmin(context.Background(), tenant)
+	require.NoError(t, err)
+	require.True(t, ok)
 }

@@ -10,6 +10,7 @@ import (
 	"go-starter/internal/audit"
 	"go-starter/internal/db"
 	"go-starter/internal/permission"
+	"go-starter/internal/rbac"
 	"go-starter/internal/response"
 )
 
@@ -52,14 +53,11 @@ func (s *service) Create(ctx context.Context, tenantID, actorID uuid.UUID, req C
 
 	var created RoleDTO
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
-		if len(permIDs) > 0 {
-			count, txErr := s.repo.CountPermissionsByIDs(ctx, q, permIDs)
-			if txErr != nil {
-				return txErr
-			}
-			if int(count) != len(permIDs) {
-				return apperror.BadRequest("one or more permission_ids do not exist")
-			}
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
+		if err := s.validateGrants(ctx, q, tenantID, actorID, permIDs); err != nil {
+			return err
 		}
 
 		var txErr error
@@ -156,7 +154,17 @@ func (s *service) Update(ctx context.Context, tenantID, actorID, roleID uuid.UUI
 
 	var updated RoleDTO
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
-		var txErr error
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
+		existing, txErr := s.repo.GetByID(ctx, q, tenantID, roleID)
+		if txErr != nil {
+			return txErr
+		}
+		if existing.IsSystem {
+			return apperror.Forbidden("cannot modify or remove the system administrator role")
+		}
+
 		updated, txErr = s.repo.Update(ctx, q, tenantID, roleID, namePtr, descPtr)
 		if txErr != nil {
 			return txErr
@@ -197,10 +205,17 @@ func (s *service) Update(ctx context.Context, tenantID, actorID, roleID uuid.UUI
 
 func (s *service) Delete(ctx context.Context, tenantID, actorID, roleID uuid.UUID) error {
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
 		existing, txErr := s.repo.GetByID(ctx, q, tenantID, roleID)
 		if txErr != nil {
 			return txErr
 		}
+		if existing.IsSystem {
+			return apperror.Forbidden("cannot modify or remove the system administrator role")
+		}
+
 		deleted, txErr := s.repo.Delete(ctx, q, tenantID, roleID)
 		if txErr != nil {
 			return txErr
@@ -240,20 +255,20 @@ func (s *service) SetPermissions(ctx context.Context, tenantID, actorID, roleID 
 	var updated RoleDTO
 
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
 		var txErr error
 		updated, txErr = s.repo.GetByID(ctx, q, tenantID, roleID)
 		if txErr != nil {
 			return txErr
 		}
+		if updated.IsSystem {
+			return apperror.Forbidden("cannot modify or remove the system administrator role")
+		}
 
-		if len(permIDs) > 0 {
-			count, txErr := s.repo.CountPermissionsByIDs(ctx, q, permIDs)
-			if txErr != nil {
-				return txErr
-			}
-			if int(count) != len(permIDs) {
-				return apperror.BadRequest("one or more permission_ids do not exist")
-			}
+		if err := s.validateGrants(ctx, q, tenantID, actorID, permIDs); err != nil {
+			return err
 		}
 
 		if txErr := s.repo.ClearPermissions(ctx, q, tenantID, roleID); txErr != nil {
@@ -306,18 +321,17 @@ func (s *service) GrantPermissions(ctx context.Context, tenantID, actorID, roleI
 
 	var updated RoleDTO
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
 		var txErr error
 		updated, txErr = s.repo.GetByID(ctx, q, tenantID, roleID)
 		if txErr != nil {
 			return txErr
 		}
 
-		count, txErr := s.repo.CountPermissionsByIDs(ctx, q, permIDs)
-		if txErr != nil {
-			return txErr
-		}
-		if int(count) != len(permIDs) {
-			return apperror.BadRequest("one or more permission_ids do not exist")
+		if err := s.validateGrants(ctx, q, tenantID, actorID, permIDs); err != nil {
+			return err
 		}
 
 		for _, pid := range permIDs {
@@ -360,8 +374,15 @@ func (s *service) GrantPermissions(ctx context.Context, tenantID, actorID, roleI
 
 func (s *service) RevokePermission(ctx context.Context, tenantID, actorID, roleID, permID uuid.UUID) error {
 	err := s.repo.ExecTx(ctx, func(q db.Querier) error {
-		if _, txErr := s.repo.GetByID(ctx, q, tenantID, roleID); txErr != nil {
+		if err := q.LockTenantRBAC(ctx, tenantID); err != nil {
+			return err
+		}
+		existing, txErr := s.repo.GetByID(ctx, q, tenantID, roleID)
+		if txErr != nil {
 			return txErr
+		}
+		if existing.IsSystem {
+			return apperror.Forbidden("cannot modify or remove the system administrator role")
 		}
 
 		rows, txErr := s.repo.RevokePermission(ctx, q, tenantID, roleID, permID)
@@ -396,6 +417,20 @@ func (s *service) RevokePermission(ctx context.Context, tenantID, actorID, roleI
 		s.cacheInvalidator.InvalidateTenant(tenantID)
 	}
 	return nil
+}
+
+func (s *service) validateGrants(ctx context.Context, q db.Querier, tenantID, actorID uuid.UUID, permIDs []uuid.UUID) error {
+	if len(permIDs) == 0 {
+		return nil
+	}
+	count, err := s.repo.CountPermissionsByIDs(ctx, q, permIDs)
+	if err != nil {
+		return err
+	}
+	if int(count) != len(permIDs) {
+		return apperror.BadRequest("one or more permission_ids do not exist")
+	}
+	return rbac.RequireDelegation(ctx, q, tenantID, actorID, nil, permIDs)
 }
 
 func uniqueUUIDs(in []uuid.UUID) []uuid.UUID {

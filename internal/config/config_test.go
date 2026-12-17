@@ -22,7 +22,7 @@ func TestLoad_Defaults(t *testing.T) {
 	assert.Equal(t, ":8080", cfg.App.Addr())
 	assert.Equal(t, "localhost", cfg.Database.Host)
 	assert.Equal(t, "5432", cfg.Database.Port)
-	assert.Equal(t, "postgres", cfg.Database.User)
+	assert.Equal(t, "go_starter_app", cfg.Database.User)
 	assert.Equal(t, "go_starter", cfg.Database.Name)
 	assert.Equal(t, 10*time.Second, cfg.HTTP.ReadTimeout)
 }

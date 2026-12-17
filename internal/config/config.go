@@ -202,7 +202,7 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("DATABASE_URL", "")
 	v.SetDefault("DB_HOST", "localhost")
 	v.SetDefault("DB_PORT", "5432")
-	v.SetDefault("DB_USER", "postgres")
+	v.SetDefault("DB_USER", "go_starter_app")
 	v.SetDefault("DB_PASSWORD", "")
 	v.SetDefault("DB_NAME", "go_starter")
 	v.SetDefault("DB_SSLMODE", "disable")

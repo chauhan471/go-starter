@@ -44,7 +44,9 @@ type stubRoleRepo struct {
 	rolePermIDs map[uuid.UUID][]uuid.UUID
 }
 
-func (r *stubRoleRepo) ExecTx(_ context.Context, fn func(db.Querier) error) error { return fn(nil) }
+func (r *stubRoleRepo) ExecTx(_ context.Context, fn func(db.Querier) error) error {
+	return fn(testGrants{})
+}
 func (r *stubRoleRepo) Create(_ context.Context, _ db.Querier, tenantID uuid.UUID, name, description string) (RoleDTO, error) {
 	dto := RoleDTO{
 		ID:          uuid.New(),
@@ -173,3 +175,12 @@ func TestRoleService_SetPermissionsInvalidatesCacheAndEnforcesIsolation(t *testi
 	assert.Equal(t, []uuid.UUID{tenantA}, inv.invalidated)
 	assert.Equal(t, "role_permission.set", aud.events[len(aud.events)-1].Action)
 }
+
+type testGrants struct{ db.Querier }
+
+func (testGrants) LockTenantRBAC(context.Context, uuid.UUID) error { return nil }
+func (testGrants) CanDelegate(context.Context, db.CanDelegateParams) (*bool, error) {
+	ok := true
+	return &ok, nil
+}
+func (testGrants) HasActiveAdmin(context.Context, uuid.UUID) (bool, error) { return true, nil }

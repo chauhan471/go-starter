@@ -76,23 +76,27 @@ curl http://localhost:8080/health/ready
 # Raw OpenAPI YAML:     http://localhost:8080/openapi.yaml
 ```
 
-### Option B: Local Go + PostgreSQL
+Compose downloads Go modules using `go.mod` and `go.sum`. The API connects as `go_starter_app` using `APP_DB_PASSWORD`. The bootstrap account (`DB_USER` and `DB_PASSWORD`) runs migrations and seeds. Replace the demo credentials before exposing the service.
 
-1. **Prerequisites**: Go 1.24+, PostgreSQL 15+ (or `make db-up`), `psql`, and optionally [`sqlc`](https://docs.sqlc.dev/en/latest/overview/install.html).
-2. **Configure environment**:
-   ```bash
-   cp .env.example .env
-   ```
-3. **Start PostgreSQL, apply migrations, and load seed data**:
-   ```bash
-   make db-up
-   make migrate-up
-   make seed
-   ```
-4. **Run the API**:
-   ```bash
-   make run
-   ```
+**Existing Compose volumes** skip initialization. Once per existing database, create the runtime login before starting the updated API. This preserves existing data.
+
+```bash
+docker compose up -d --wait postgres
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /docker-entrypoint-initdb.d/04_runtime.sql'
+docker compose up -d --build api
+```
+
+### Option B: Local Go with PostgreSQL
+
+Install Go 1.27.3 or later. To run only PostgreSQL in Compose and start the API locally, use
+
+```bash
+cp .env.example .env
+docker compose up -d --wait postgres
+make run
+```
+
+For a fresh standalone PostgreSQL 15+ database, configure the bootstrap connection in `.env`. Run `make migrate-up` and `make seed`, then apply `db/runtime.sql` with psql as the database owner with `CREATEROLE` and `APP_DB_PASSWORD` exported. Start with `make run`. When running the binary directly, supply the restricted login via `DB_USER` and `DB_PASSWORD` or `DATABASE_URL`, which takes precedence.
 
 ---
 
